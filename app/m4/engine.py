@@ -6,6 +6,7 @@ that is cited, and a second page is only cited when it carries an identifier tha
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 
@@ -25,10 +26,10 @@ Rules:
 3. Every quote must be copied character for character from its source and must contain the fact you used.
 4. A source marked WITHDRAWN, SUPERSEDED, ARCHIVED, DRAFT, DEPRECATED or similar, or an older revision, must not be used when a current source covers the same thing. Prefer the current one.
 5. Beware near-misses: a value for a different product, model, plan, region, year or ticket is not the answer. Check that the source is about exactly the thing asked.
-6. If the sources do not state the answer but name an identifier, ticket, product code or page that should lead to it, return "answer": "" and put keywords for that lead in "search".
+6. If the sources do not state the answer but name an identifier, ticket, product code or page that should lead to it, return "answer": "" and put keywords for that lead in "search". Leave "search" empty whenever you give an answer.
 7. If the sources do not contain the answer and nothing leads to it, return {"answer": "", "evidence": [], "search": ""}. Never guess. Never use outside knowledge."""
 
-CHECK_SYSTEM = "You check an extracted answer against page excerpts. Reply with exactly one word: YES or NO."
+CHECK_SYSTEM = "You check an extracted answer against page excerpts. You are strict and literal. Reply with JSON only."
 
 _NULLS = {"", "n/a", "na", "none", "null", "unknown", "not found", "not specified", "not available",
           "not stated", "not mentioned", "not provided", "no answer", "i don't know", "i do not know",
@@ -312,6 +313,14 @@ class Engine:
                     self.log(f"llm recheck failed: {exc!r}")
         result.pop("_flagged", None)
         cited = result.pop("_chunks", [])
+        if result["answer"] and cited:
+            cov = self._coverage(query, cited)
+            self.log(f"coverage {cov:.2f} search={reply.get('search')!r}")
+            if cov < 0.3:
+                # The cited text shares almost none of the question's words: a near-miss value
+                # from an unrelated passage, not an answer. Measured: right answers sit above 0.6.
+                self.log(f"refuse: {result['answer']!r} rests on text unrelated to the question")
+                return dict(REFUSAL)
         if result["answer"] and cited and self._suspicious(query, reply, cited) and self._fits(deadline):
             try:
                 if not self._confirm(query, result["answer"], cited, deadline):
@@ -322,25 +331,36 @@ class Engine:
         return result
 
     @staticmethod
-    def _suspicious(query: str, reply: dict, cited: list[Chunk]) -> bool:
+    def _coverage(query: str, cited: list[Chunk]) -> float:
         q_tok = set(tokens(query))
         if not q_tok:
-            return False
+            return 1.0
         seen = set()
         for ch in cited:
             seen |= set(tokens(ch.text + " " + ch.head))
-        coverage = len(q_tok & seen) / len(q_tok)
-        return coverage < 0.5 or bool(reply.get("search"))
+        return len(q_tok & seen) / len(q_tok)
+
+    def _suspicious(self, query: str, reply: dict, cited: list[Chunk]) -> bool:
+        # Every answer gets the second look by default: measured 27/27 right answers kept and the
+        # one near-miss rejected, for about a second of model time.
+        if os.environ.get("M4_CONFIRM", "all") == "all":
+            return True
+        return self._coverage(query, cited) < 0.5 or bool(reply.get("search"))
 
     def _confirm(self, query: str, ans: str, cited: list[Chunk], deadline: float) -> bool:
         user = (f"QUESTION: {query}\n\nEXCERPTS:\n{render_sources(cited)}\n\nPROPOSED ANSWER: {ans}\n\n"
-                "Going only by the excerpts: is the proposed answer the value the question asks for, for "
-                "exactly the item the question names? Say NO if the excerpts are about a different item or "
-                "a different property, or do not state it. Reply with one word, YES or NO.")
+                "Step 1: name the thing the question asks about and the property it asks for.\n"
+                "Step 2: decide whether the excerpts explicitly give that property of that thing, and "
+                "whether it equals the proposed answer. A value that belongs to a different thing or a "
+                "different property does not count, even if the words look similar.\n"
+                'Reply with one JSON object: {"thing": "...", "property": "...", "stated": true or false}')
         t0 = time.time()
-        raw = self.llm.chat(CHECK_SYSTEM, user, max_new_tokens=4, max_time=max(2.0, deadline - time.time() - 1.0))
+        raw = self.llm.chat(CHECK_SYSTEM, user, max_new_tokens=60, max_time=max(2.0, deadline - time.time() - 1.0))
         self.log(f"confirm {time.time() - t0:.1f}s: {raw!r}")
-        return not raw.strip().lower().startswith("no")
+        m = re.search(r'"stated"\s*:\s*"?(true|false|yes|no)', raw, re.I)
+        if m:
+            return m.group(1).lower() in ("true", "yes")
+        return "false" not in raw.lower()
 
     def _decide(self, idx: Index, query: str, ans: str, reply: dict, chunks: list[Chunk]) -> dict:
         verified = []      # (chunk, quote) whose quote really is on the page

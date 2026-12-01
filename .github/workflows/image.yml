@@ -9,6 +9,9 @@ on:
       model:
         description: Hugging Face model repo to ship
         default: Qwen/Qwen3-4B-Instruct-2507
+      from:
+        description: Existing image tag to reuse the package and weight layers from (app-only update)
+        default: ""
 
 permissions:
   contents: read
@@ -18,6 +21,7 @@ env:
   BASE: rocm/pytorch:rocm10.0_ubuntu26.04_py3.14_pytorch_release_2.13.0
   TAG: ${{ inputs.tag }}
   MODEL: ${{ inputs.model }}
+  FROM_TAG: ${{ inputs.from }}
 
 jobs:
   build:
@@ -43,6 +47,7 @@ jobs:
             python tests/run_eval.py tests/site tests/site_questions.json --cli | tail -5
 
       - name: Layer 1, Python packages
+        if: inputs.from == ''
         run: |
           mkdir -p build/deps/opt/m4/site
           pip install --no-cache-dir --target build/deps/opt/m4/site -r app/requirements.txt
@@ -51,6 +56,7 @@ jobs:
           tar --owner=0 --group=0 --numeric-owner -C build/deps -cf build/deps.tar opt
 
       - name: Layer 2, model weights
+        if: inputs.from == ''
         run: |
           pip install -q "huggingface_hub<1.0"
           mkdir -p build/model/models/llm
@@ -84,8 +90,13 @@ jobs:
         run: |
           IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/amd-match4-agent
           crane auth login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
-          crane append --platform linux/amd64 -b "$BASE" \
-            -f build/deps.tar -f build/model.tar -f build/app.tar -t "$IMAGE:$TAG"
+          if [ -n "$FROM_TAG" ]; then
+            # App-only update: reuse every layer of an earlier image and replace /app on top.
+            crane append -b "$IMAGE:$FROM_TAG" -f build/app.tar -t "$IMAGE:$TAG"
+          else
+            crane append --platform linux/amd64 -b "$BASE" \
+              -f build/deps.tar -f build/model.tar -f build/app.tar -t "$IMAGE:$TAG"
+          fi
           crane mutate "$IMAGE:$TAG" --workdir /app --cmd sleep,infinity \
             --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 --env PYTHONUNBUFFERED=1 \
             --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
