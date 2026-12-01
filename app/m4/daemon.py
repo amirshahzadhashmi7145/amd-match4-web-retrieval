@@ -77,16 +77,19 @@ class Daemon:
                 idx = Index.load(path)
             except Exception:
                 idx = None
+        before = len(idx.pages) if idx is not None else 0
         if idx is None or not idx.pages:
             idx = web.crawl(url, query=query, max_pages=60, budget_s=budget)
-            log(f"crawled {url}: {len(idx.pages)} pages, {len(idx.failures)} failures")
-            if idx.pages:
-                try:
-                    idx.save(path)
-                except OSError:
-                    pass
-        elif url not in idx.pages and web._canon(url) not in idx.pages:
-            idx = web.crawl(url, query=query, max_pages=25, budget_s=min(budget, 6.0), index=idx)
+        elif (idx.todo and len(idx.pages) < 800) or web._canon(url) not in idx.pages:
+            # Seen this site before but not all of it: keep crawling, led by this question.
+            idx = web.crawl(url, query=query, max_pages=40, budget_s=min(budget, 6.0), index=idx)
+        if len(idx.pages) != before:
+            log(f"crawled {url}: {len(idx.pages)} pages (+{len(idx.pages) - before}), "
+                f"{len(idx.todo)} links left, {len(idx.failures)} failures")
+            try:
+                idx.save(path)
+            except OSError:
+                pass
         self.web_cache[path] = idx
         return idx
 
@@ -109,7 +112,7 @@ class Daemon:
         corpus = req.get("corpus") or ""
         url = req.get("url") or web.find_url(query)
         if self.llm_state == "loading":
-            self.loaded.wait(timeout=max(0.0, deadline - time.time() - 10.0))
+            self.loaded.wait(timeout=max(0.0, deadline - time.time() - 8.0))
         idx = None
         if corpus and os.path.isdir(corpus) and service.has_files(corpus):
             idx = self.dir_index(corpus)
@@ -138,6 +141,11 @@ class Daemon:
         if url and idx.mode == "web":
             prefer = url if url in idx.pages else web._canon(url)
         res = self.engine.answer(idx, question, deadline, prefer=prefer)
+        if url and res.get("citations") and idx.mode == "web":
+            # Report the start page exactly as it was given to us, not our normalised spelling of it.
+            given = url.strip()
+            res["citations"] = [given if c == web._canon(given) else c for c in res["citations"]]
+        res["source_urls"] = list(res.get("citations") or [])
         log(f"Q {query[:90]!r} -> {res['answer']!r} {res['citations']} in {time.time() - t0:.1f}s")
         return res
 

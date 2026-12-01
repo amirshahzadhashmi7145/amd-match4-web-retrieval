@@ -21,5 +21,5 @@ RUN mkdir -p /app/corpus /app/output /app/index && chmod 1777 /app/corpus /app/o
 
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTHONUNBUFFERED=1
 
-# No service, no port. The harness execs into the running container.
-CMD ["sleep", "infinity"]
+# No port. start.sh begins loading the model (unix socket only), then sleeps so the harness can exec in.
+CMD ["sh", "/app/start.sh"]

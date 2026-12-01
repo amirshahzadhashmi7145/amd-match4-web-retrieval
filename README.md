@@ -8,20 +8,28 @@ When the site does not contain the answer it returns an empty answer instead of 
 
 ## Contract
 
-The container follows the programme's published container rules (same shape as the Match 3 kit):
+Each question is one process inside the already-running container, and the answer is a JSON file
+named after the id the harness assigns:
 
 ```bash
-python3 /app/app.py --index /app/corpus                                   # once
-python3 /app/app.py --corpus /app/corpus --query-id query_01 --query "…"   # one process per question
+python3 /app/app.py --find-id find_01 --url https://site.example/ --query "…"
 ```
 
-Output, `/app/output/query_01_output.json`:
+`/app/output/find_01_output.json`:
 
 ```json
-{"answer": "7.4.1", "citations": ["docs/advisories.html", "support/status-incidents.html"], "confidence": 0.9}
+{"answer": "7.4.1", "source_urls": ["https://site.example/docs/advisories.html"], "citations": ["…"], "confidence": 0.9}
 ```
 
-A refusal is `{"answer": "", "citations": [], "confidence": 0.0}`.
+`answer` is the value only. `source_urls` is always a list, empty when there is no answer.
+`citations` repeats it under the name the Match 3 contract used.
+
+The exact flag names for Match 4 were not published when this was built, so the CLI sorts
+arguments by what they are: a URL is the start page, a directory is a saved copy of the site, a
+file is a question file (JSON or text), anything ending in `id` is the id. The Match 3 shape
+(`--index DIR`, then `--corpus DIR --query-id ID --query "…"`) works unchanged.
+
+The model starts loading when the container starts (`/app/start.sh`), behind a unix socket. No port is opened.
 
 ## How a question is answered
 

@@ -33,16 +33,17 @@ from m4 import service                      # noqa: E402
 OUTPUT_DIR = os.environ.get("M4_OUTPUT_DIR", "/app/output")
 QUERY_BUDGET_S = float(os.environ.get("M4_DEADLINE_S", "25"))      # the harness allows 30
 INDEX_WAIT_S = float(os.environ.get("M4_INDEX_WAIT_S", "480"))     # startup budget is 600
-REFUSAL = {"answer": "", "citations": [], "confidence": 0.0}
+REFUSAL = {"answer": "", "source_urls": [], "citations": [], "confidence": 0.0}
 
 
 def write_output(query_id: str, result: dict, out_dir: str):
+    """Match 4 format: /app/output/<find-id>_output.json with `answer` and `source_urls` (a list,
+    even if empty). `citations` repeats the list under the name the Match 3 contract used."""
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(str(query_id))) or "query"
-    payload = {"answer": str(result.get("answer") or ""),
-               "citations": [str(c) for c in (result.get("citations") or [])],
-               "confidence": float(result.get("confidence") or 0.0)}
-    if not payload["answer"] or not payload["citations"]:
-        payload = dict(REFUSAL)
+    answer = str(result.get("answer") or "")
+    sources = [str(c) for c in (result.get("source_urls") or result.get("citations") or [])] if answer else []
+    payload = {"answer": answer, "source_urls": sources, "citations": list(sources),
+               "confidence": float(result.get("confidence") or 0.0) if answer else 0.0}
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, safe + "_output.json")
     tmp = path + f".{os.getpid()}.tmp"
@@ -137,17 +138,26 @@ def do_query(query_id: str, query: str, corpus: str, url: str, out_dir: str, t_s
     return write_output(query_id, result, out_dir)
 
 
+def _first_url(value) -> str:
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else ""
+    return str(value or "")
+
+
 def _item(item, default_id: str) -> dict:
     if isinstance(item, str):
         item = {"query": item}
-    qid = item.get("query_id") or item.get("query-id") or item.get("id") or item.get("qid") or item.get("task_id")
+    qid = (item.get("find_id") or item.get("find-id") or item.get("query_id") or item.get("query-id") or
+           item.get("id") or item.get("qid") or item.get("task_id"))
     if qid is None and item.get("n") is not None:
         qid = f"query_{int(item['n']):02d}"
     return {"id": str(qid if qid is not None else default_id),
-            "query": str(item.get("query") or item.get("question") or item.get("prompt") or
-                         item.get("request") or item.get("instruction") or item.get("task") or ""),
-            "url": str(item.get("url") or item.get("start_url") or item.get("website") or
-                       item.get("site") or item.get("link") or "")}
+            "query": str(item.get("query") or item.get("question") or item.get("find") or item.get("prompt") or
+                         item.get("request") or item.get("instruction") or item.get("task") or
+                         item.get("goal") or item.get("description") or item.get("text") or ""),
+            "url": _first_url(item.get("url") or item.get("start_url") or item.get("website") or
+                              item.get("site") or item.get("target_url") or item.get("base_url") or
+                              item.get("source_url") or item.get("link") or item.get("urls") or "")}
 
 
 def load_query_file(path: str) -> list[dict]:
@@ -174,11 +184,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(add_help=True, allow_abbrev=False)
     ap.add_argument("--index", nargs="?", const="", default=None)
     ap.add_argument("--corpus", "--site-dir", "--site_dir", "--input-dir", "--pages", dest="corpus", default="")
-    ap.add_argument("--query-id", "--query_id", "--id", "--qid", "--task-id", dest="query_id", default="")
-    ap.add_argument("--query", "--question", "--prompt", "--request", "-q", dest="query", default="")
-    ap.add_argument("--url", "--start-url", "--start_url", "--website", "--site", "--input-url", dest="url", default="")
-    ap.add_argument("--input", "--input-file", "--input-query", "--input-question", "--query-file",
-                    "--queries", "--tasks", dest="batch", default="")
+    ap.add_argument("--find-id", "--find_id", "--query-id", "--query_id", "--id", "--qid", "--task-id",
+                    dest="query_id", default="")
+    ap.add_argument("--query", "--question", "--find", "--find-query", "--prompt", "--request", "--task",
+                    "--instruction", "--goal", "-q", dest="query", default="")
+    ap.add_argument("--url", "--start-url", "--start_url", "--website", "--site", "--input-url",
+                    "--target-url", "--base-url", "--site-url", "--source-url", dest="url", default="")
+    ap.add_argument("--input", "--input-file", "--input-query", "--input-question", "--input-find",
+                    "--query-file", "--find-file", "--queries", "--tasks", "--finds", dest="batch", default="")
     ap.add_argument("--output-dir", "--output_dir", dest="out_dir", default=OUTPUT_DIR)
     ap.add_argument("--stdout", action="store_true")
     args, extra = ap.parse_known_args()

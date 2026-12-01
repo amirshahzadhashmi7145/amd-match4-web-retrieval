@@ -99,7 +99,7 @@ jobs:
             crane append --platform linux/amd64 -b "$BASE" \
               -f build/deps.tar -f build/model.tar -f build/app.tar -t "$IMAGE:$TAG"
           fi
-          crane mutate "$IMAGE:$TAG" --workdir /app --cmd sleep,infinity \
+          crane mutate "$IMAGE:$TAG" --workdir /app --cmd sh,/app/start.sh \
             --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 --env PYTHONUNBUFFERED=1 \
             --label org.opencontainers.image.licenses=MIT \
             -t "$IMAGE:$TAG"

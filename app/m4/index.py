@@ -134,6 +134,8 @@ class Index:
         self.mode = mode                 # "dir" or "web"
         self.pages: dict[str, Page] = {}
         self.failures: list[dict] = []
+        self.todo: dict[str, list] = {}       # web mode: discovered, not yet fetched: url -> [link text, depth]
+        self.dead: list[str] = []             # web mode: URLs that failed, not to be retried
         self.chunks: list[Chunk] = []
         self.page_chunks: dict[str, list[Chunk]] = {}
         self.postings: dict[str, list[tuple[int, int]]] = {}
@@ -146,7 +148,7 @@ class Index:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump({"source": self.source, "mode": self.mode, "built_at": self.built_at,
-                       "failures": self.failures,
+                       "failures": self.failures[-200:], "todo": self.todo, "dead": self.dead[-2000:],
                        "pages": [p.to_json() for p in self.pages.values()]}, fh, ensure_ascii=False)
         os.replace(tmp, path)
 
@@ -157,6 +159,8 @@ class Index:
         idx = cls(data.get("source", ""), data.get("mode", "dir"))
         idx.built_at = data.get("built_at", 0.0)
         idx.failures = data.get("failures", [])
+        idx.todo = data.get("todo", {}) or {}
+        idx.dead = data.get("dead", []) or []
         for d in data.get("pages", []):
             page = Page.from_json(d)
             idx.pages[page.id] = page
