@@ -45,7 +45,8 @@ class Daemon:
                 self.engine.llm = llm
                 self.llm_state = "ready"
                 self.llm_info = {"device": getattr(llm, "device", "?"), "load_s": round(time.time() - t0, 1),
-                                 "vram_gib": round(llm.vram_gib(), 2)}
+                                 "vram_gib": round(llm.vram_gib(), 2),
+                                 "dtype": str(getattr(llm, "dtype", "")).replace("torch.", "")}
             else:
                 self.llm_state = "none"
         except Exception as exc:

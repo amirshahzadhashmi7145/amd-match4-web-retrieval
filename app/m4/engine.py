@@ -247,6 +247,9 @@ def heuristic(query: str, chunks: list[Chunk]) -> dict:
     elif ": " in line:
         value = line.split(": ", 1)[1]
     value = clean_answer(value)
+    m = re.fullmatch(r"(?:US)?[$\u20ac\u00a3\u00a5]\s?(\d[\d.,]*)", value)
+    if m:
+        value = m.group(1)
     if not value or len(value) > 60:
         return dict(REFUSAL)
     return {"answer": value, "citations": [ch.page.id], "confidence": 0.3}
@@ -271,7 +274,7 @@ class Engine:
 
     def answer(self, idx: Index, query: str, deadline: float) -> dict:
         query = squash(query)
-        hits = idx.search(query, k=8)
+        hits = idx.search(query, k=int(os.environ.get("M4_TOPK", "8")))
         chunks = add_chain_chunks(idx, query, [c for _, c in hits]) if hits else []
         if self.llm is None:
             return heuristic(query, chunks) if chunks else dict(REFUSAL)

@@ -23,16 +23,47 @@ class HFBackend:
             else:
                 raise RuntimeError("no GPU visible to torch; refusing to load the model on the CPU")
         self.device = device
-        dtype = torch.bfloat16 if (device != "cpu" or os.environ.get("M4_CPU_BF16") == "1") else torch.float32
+        self.max_ctx = int(os.environ.get("M4_MAX_PROMPT_TOKENS", "7000"))
         t0 = time.time()
         self.tok = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
+        if device == "cpu":
+            order = [torch.bfloat16] if os.environ.get("M4_CPU_BF16") == "1" else [torch.float32]
+        else:
+            # bf16 is the model's native precision. If this GPU stack cannot run it, or it produces
+            # garbage, fall back to fp16 and then fp32 (about 16 GiB, still inside the VRAM band).
+            order = [torch.bfloat16, torch.float16, torch.float32]
         try:
-            model = AutoModelForCausalLM.from_pretrained(model_dir, torch_dtype=dtype, local_files_only=True)
+            model = AutoModelForCausalLM.from_pretrained(model_dir, torch_dtype=order[0], local_files_only=True)
         except TypeError:
-            model = AutoModelForCausalLM.from_pretrained(model_dir, dtype=dtype, local_files_only=True)
+            model = AutoModelForCausalLM.from_pretrained(model_dir, dtype=order[0], local_files_only=True)
         self.model = model.to(device).eval()
-        self.max_ctx = int(os.environ.get("M4_MAX_PROMPT_TOKENS", "7000"))
-        log(f"model loaded from {model_dir} on {device} in {time.time() - t0:.1f}s")
+        self.dtype = order[0]
+        log(f"model loaded from {model_dir} on {device} as {self.dtype} in {time.time() - t0:.1f}s")
+        if device != "cpu" or os.environ.get("M4_SELFTEST") == "1":
+            for i, dtype in enumerate(order):
+                if i:
+                    try:
+                        self.model = self.model.to(dtype=dtype)
+                        self.dtype = dtype
+                    except Exception as exc:
+                        log(f"could not switch to {dtype}: {exc!r}")
+                        continue
+                ok, detail = self._self_test()
+                log(f"self-test as {dtype}: {'ok' if ok else 'FAILED'} {detail}")
+                if ok:
+                    break
+            else:
+                raise RuntimeError("the model produced no usable output in any precision")
+
+    def _self_test(self) -> tuple[bool, str]:
+        """One tiny generation with a known answer. Catches a precision the GPU cannot run."""
+        try:
+            t0 = time.time()
+            out = self.chat("You answer with a single word.", "What is the capital of France? One word.",
+                            max_new_tokens=6, max_time=120.0)
+            return "paris" in out.lower(), f"{out.strip()[:40]!r} in {time.time() - t0:.1f}s"
+        except Exception as exc:
+            return False, repr(exc)[:200]
 
     def _prompt(self, system: str, user: str) -> str:
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
