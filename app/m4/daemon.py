@@ -134,7 +134,10 @@ class Daemon:
         if idx is None or not idx.pages:
             log(f"no pages for query {query[:80]!r}")
             return dict(REFUSAL)
-        res = self.engine.answer(idx, question, deadline)
+        prefer = ""
+        if url and idx.mode == "web":
+            prefer = url if url in idx.pages else web._canon(url)
+        res = self.engine.answer(idx, question, deadline, prefer=prefer)
         log(f"Q {query[:90]!r} -> {res['answer']!r} {res['citations']} in {time.time() - t0:.1f}s")
         return res
 

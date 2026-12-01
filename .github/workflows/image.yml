@@ -150,19 +150,22 @@ jobs:
           IMAGE=${{ needs.build.outputs.image }}
           curl -sfL -o kit.zip https://storage.googleapis.com/lablab-static-eu/share/mc3-starter-kit.zip
           unzip -q kit.zip && sh mc3-starter-kit/setup.sh
-          python3 mc3-starter-kit/selfcheck.py "$IMAGE" mc3-starter-kit/mc3-corpus
+          # As root, because docker cp must be able to read the kit's deliberately unreadable file.
+          sudo python3 mc3-starter-kit/selfcheck.py "$IMAGE" mc3-starter-kit/mc3-corpus
       - name: Load the shipped weights and generate a few tokens on the CPU (proves the model loads)
+        if: always()
         timeout-minutes: 25
         run: |
           docker exec -e M4_ALLOW_CPU=1 -e M4_CPU_BF16=1 -e M4_SELFTEST=1 m4 python3 -c "import sys, time; sys.path.insert(0,'/app'); import m4; from m4.llm import HFBackend; t=time.time(); b = HFBackend('/models/llm', log=print); print(repr(b.chat('You reply briefly.', 'Reply with the single word OK.', max_new_tokens=4, max_time=900)), round(time.time()-t), 's')"
           docker rm -f m4
       - name: Answer real questions with the shipped weights inside the container (CPU, very slow)
+        if: always()
         timeout-minutes: 75
         run: |
           IMAGE=${{ needs.build.outputs.image }}
           docker run -d --network none --cap-drop DAC_OVERRIDE --name m4cpu \
             -e M4_ALLOW_CPU=1 -e M4_CPU_BF16=1 -e M4_DEADLINE_S=1500 -e M4_INDEX_WAIT_S=540 -e M4_TOPK=3 "$IMAGE"
-          docker cp mc3-starter-kit/mc3-corpus/. m4cpu:/app/corpus
+          sudo docker cp mc3-starter-kit/mc3-corpus/. m4cpu:/app/corpus
           time docker exec m4cpu python3 /app/app.py --index /app/corpus
           ask() {
             /usr/bin/time -f "  %e s" docker exec m4cpu python3 /app/app.py --corpus /app/corpus --query-id "$1" --query "$2"

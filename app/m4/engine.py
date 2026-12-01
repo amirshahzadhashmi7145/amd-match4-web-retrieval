@@ -272,9 +272,14 @@ class Engine:
     def _fits(self, deadline: float) -> bool:
         return deadline - time.time() > max(5.0, self.last_llm_s * 1.3 + 2.0)
 
-    def answer(self, idx: Index, query: str, deadline: float) -> dict:
+    def answer(self, idx: Index, query: str, deadline: float, prefer: str = "") -> dict:
         query = squash(query)
-        hits = idx.search(query, k=int(os.environ.get("M4_TOPK", "8")))
+        top_k = int(os.environ.get("M4_TOPK", "8"))
+        hits = idx.search(query, k=top_k * 2 if prefer else top_k)
+        if prefer:
+            # The page the question pointed at counts for more than pages reached from it.
+            hits = sorted(((s * (1.6 if c.page.id == prefer else 1.0), c) for s, c in hits),
+                          key=lambda t: -t[0])[:top_k]
         chunks = add_chain_chunks(idx, query, [c for _, c in hits]) if hits else []
         if self.llm is None:
             return heuristic(query, chunks) if chunks else dict(REFUSAL)
