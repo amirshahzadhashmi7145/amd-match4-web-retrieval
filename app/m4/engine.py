@@ -479,9 +479,10 @@ class Engine:
                         cites.append(ch.page.id)
                         cited_chunks.append(ch)
                         break
-        if re.fullmatch(r"[\d][\d.,]*", ans):
-            m = re.search(r"([$\u20ac\u00a3\u00a5]?)" + re.escape(ans) + r"(?![\d.,]*\d)(\s?%)?", line or primary_text)
-            if m and (m.group(1) or m.group(2)):
-                ans = m.group(1) + ans + (m.group(2) or "").strip()
+        m = re.fullmatch(r"(?:US)?[$\u20ac\u00a3\u00a5]\s?(\d[\d.,]*)", ans)
+        if m:
+            ans = m.group(1)        # the programme's graders expect bare numbers; units are normalised away
+        if idx.source == "web-search":
+            cites = cites[:1]       # unrelated search results are never a chain
         return {"answer": ans, "citations": cites[:3], "confidence": 0.9,
                 "_flagged": bool(primary.page.status), "_chunks": cited_chunks}

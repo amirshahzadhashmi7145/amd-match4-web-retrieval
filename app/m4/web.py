@@ -21,9 +21,69 @@ _SKIP_EXT = re.compile(r"\.(png|jpe?g|gif|webp|svg|ico|css|js|woff2?|ttf|mp4|mp3
 URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 
 
+DOMAIN_RE = re.compile(r"(?<![@\w.-])((?:[a-z0-9-]+\.)+(?:com|org|net|io|ai|edu|gov|co|dev|app|info|uk|de|"
+                       r"example|test|local|internal)(?::\d+)?(?:/[^\s<>\"')\]]*)?)", re.I)
+
+
 def find_url(text: str) -> str:
+    """A start URL named in the question: a full URL, or a bare domain such as 'docs.example.com'."""
     m = URL_RE.search(text or "")
-    return m.group(0).rstrip(".,;:!?") if m else ""
+    if m:
+        return m.group(0).rstrip(".,;:!?")
+    m = DOMAIN_RE.search(text or "")
+    return "https://" + m.group(1).rstrip(".,;:!?") if m else ""
+
+
+def strip_urls(text: str) -> str:
+    return DOMAIN_RE.sub(" ", URL_RE.sub(" ", text or "")).strip()
+
+
+def search_web(query: str, timeout: float = 5.0) -> list[str]:
+    """Keyless search for the open-web case. Returns result URLs, or [] with no network."""
+    from urllib.parse import parse_qs, quote_plus, unquote
+    urls: list[str] = []
+    try:
+        _, data, _ = fetch("https://html.duckduckgo.com/html/?q=" + quote_plus(query), timeout=timeout)
+        for m in re.finditer(r'class="result__a"[^>]*href="([^"]+)"', textio.decode(data)):
+            href = m.group(1).replace("&amp;", "&")
+            if "uddg=" in href:
+                href = unquote(parse_qs(urlsplit(href).query).get("uddg", [""])[0])
+            if href.startswith("http") and "duckduckgo.com" not in href and href not in urls:
+                urls.append(href)
+    except Exception:
+        pass
+    if not urls:
+        try:
+            import json as _json
+            _, data, _ = fetch("https://en.wikipedia.org/w/api.php?action=opensearch&limit=4&format=json&search="
+                               + quote_plus(query), timeout=timeout)
+            urls = [u for u in _json.loads(textio.decode(data))[3] if u.startswith("http")]
+        except Exception:
+            pass
+    return urls[:5]
+
+
+def fetch_pages(urls: list[str], budget_s: float = 8.0, timeout: float = 5.0) -> Index:
+    """Fetch a handful of unrelated pages (search results) into one index."""
+    idx = Index(source="web-search", mode="web")
+    t_end = time.time() + budget_s
+
+    def work(url):
+        try:
+            final, data, ctype = fetch(url, timeout=min(timeout, max(0.5, t_end - time.time())))
+            return url, textio.parse_bytes(data, urlsplit(final).path or "/", ctype)
+        except Exception:
+            return url, None
+
+    with cf.ThreadPoolExecutor(max_workers=6) as pool:
+        futs = [pool.submit(work, u) for u in urls]
+        done, _ = cf.wait(futs, timeout=budget_s)
+        for fut in done:
+            url, doc = fut.result()
+            if doc is not None and doc.lines:
+                idx.add_page(Page(url, doc.title, doc.lines, [], "", doc.kind))
+    idx.finalize()
+    return idx
 
 
 def fetch(url: str, timeout: float = 6.0) -> tuple[str, bytes, str]:

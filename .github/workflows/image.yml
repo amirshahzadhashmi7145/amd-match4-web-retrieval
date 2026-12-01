@@ -90,7 +90,7 @@ jobs:
       - name: Append the layers onto the mandated base and push
         id: push
         run: |
-          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/amd-match4-agent
+          IMAGE="${{ vars.IMAGE_NAME }}"   # set as a repository variable, kept out of the repo
           crane auth login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
           if [ -n "$FROM_TAG" ]; then
             # App-only update: reuse every layer of an earlier image and replace /app on top.
@@ -101,7 +101,6 @@ jobs:
           fi
           crane mutate "$IMAGE:$TAG" --workdir /app --cmd sleep,infinity \
             --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 --env PYTHONUNBUFFERED=1 \
-            --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
             --label org.opencontainers.image.licenses=MIT \
             -t "$IMAGE:$TAG"
           echo "image=$IMAGE:$TAG" >> "$GITHUB_OUTPUT"

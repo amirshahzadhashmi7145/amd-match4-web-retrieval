@@ -137,37 +137,82 @@ def do_query(query_id: str, query: str, corpus: str, url: str, out_dir: str, t_s
     return write_output(query_id, result, out_dir)
 
 
-def load_batch(path: str) -> list[dict]:
-    with open(path, encoding="utf-8") as fh:
-        data = json.load(fh)
+def _item(item, default_id: str) -> dict:
+    if isinstance(item, str):
+        item = {"query": item}
+    qid = item.get("query_id") or item.get("query-id") or item.get("id") or item.get("qid") or item.get("task_id")
+    if qid is None and item.get("n") is not None:
+        qid = f"query_{int(item['n']):02d}"
+    return {"id": str(qid if qid is not None else default_id),
+            "query": str(item.get("query") or item.get("question") or item.get("prompt") or
+                         item.get("request") or item.get("instruction") or item.get("task") or ""),
+            "url": str(item.get("url") or item.get("start_url") or item.get("website") or
+                       item.get("site") or item.get("link") or "")}
+
+
+def load_query_file(path: str) -> list[dict]:
+    """A question handed over as a file: JSON (one object, or a list / {"queries": [...]}) or
+    plain text. A single question takes its id from the file name, as the earlier matches did."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        raw = fh.read()
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return [{"id": stem, "query": " ".join(raw.split()), "url": ""}]
     if isinstance(data, dict):
-        data = data.get("queries") or data.get("questions") or data.get("tasks") or data.get("items") or []
-    out = []
-    for i, item in enumerate(data, 1):
-        if isinstance(item, str):
-            item = {"query": item}
-        if not isinstance(item, dict):
-            continue
-        qid = item.get("query_id") or item.get("id") or item.get("qid") or item.get("task_id")
-        if qid is None:
-            qid = f"query_{int(item.get('n', i)):02d}"
-        out.append({"id": str(qid),
-                    "query": str(item.get("query") or item.get("question") or item.get("prompt") or ""),
-                    "url": str(item.get("url") or item.get("start_url") or item.get("website") or "")})
-    return out
+        many = data.get("queries") or data.get("questions") or data.get("tasks") or data.get("items")
+        if not isinstance(many, list):
+            return [_item(data, stem)]
+        data = many
+    if isinstance(data, str):
+        return [{"id": stem, "query": data, "url": ""}]
+    return [_item(x, f"query_{i:02d}") for i, x in enumerate(data, 1) if isinstance(x, (dict, str))]
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(add_help=True, allow_abbrev=False)
     ap.add_argument("--index", nargs="?", const="", default=None)
-    ap.add_argument("--corpus", "--site-dir", "--site_dir", dest="corpus", default="")
+    ap.add_argument("--corpus", "--site-dir", "--site_dir", "--input-dir", "--pages", dest="corpus", default="")
     ap.add_argument("--query-id", "--query_id", "--id", "--qid", "--task-id", dest="query_id", default="")
-    ap.add_argument("--query", "--question", "-q", dest="query", default="")
-    ap.add_argument("--url", "--start-url", "--start_url", "--website", "--site", dest="url", default="")
-    ap.add_argument("--input", "--input-file", "--queries", "--tasks", dest="batch", default="")
+    ap.add_argument("--query", "--question", "--prompt", "--request", "-q", dest="query", default="")
+    ap.add_argument("--url", "--start-url", "--start_url", "--website", "--site", "--input-url", dest="url", default="")
+    ap.add_argument("--input", "--input-file", "--input-query", "--input-question", "--query-file",
+                    "--queries", "--tasks", dest="batch", default="")
     ap.add_argument("--output-dir", "--output_dir", dest="out_dir", default=OUTPUT_DIR)
     ap.add_argument("--stdout", action="store_true")
     args, extra = ap.parse_known_args()
+
+    # Flags we did not predict: sort their values by what they are rather than what they are called.
+    loose: list[str] = []
+    i = 0
+    while i < len(extra):
+        tok = extra[i]
+        val = extra[i + 1] if tok.startswith("-") and i + 1 < len(extra) and not extra[i + 1].startswith("-") else None
+        if tok.startswith("-") and "=" in tok:
+            tok, val = tok.split("=", 1)
+        elif val is not None:
+            i += 1
+        i += 1
+        if not tok.startswith("-"):
+            loose.append(tok)
+            continue
+        if val is None:
+            continue
+        name = tok.lower()
+        if re.match(r"https?://", val, re.I) and not args.url:
+            args.url = val
+        elif os.path.isdir(val) and not args.corpus and "out" not in name:
+            args.corpus = val
+        elif os.path.isfile(val) and not args.batch:
+            args.batch = val
+        elif "id" in name.replace("-", "_").split("_") and not args.query_id:
+            args.query_id = val
+        elif not args.query and len(val.split()) >= 2:
+            args.query = val
+
+    if args.query and os.path.isfile(args.query) and not args.batch:
+        args.batch, args.query = args.query, ""           # --query pointing at a file
 
     if args.index is not None:
         do_index(args.index or args.corpus or args.url)
@@ -176,22 +221,25 @@ def main() -> int:
 
     if args.batch:
         try:
-            items = load_batch(args.batch)
+            items = load_query_file(args.batch)
         except Exception as exc:
             print(f"could not read {args.batch}: {exc!r}", file=sys.stderr)
-            return 0
+            items = []
+        single = len(items) == 1
         for item in items:
-            res = do_query(item["id"], item["query"], args.corpus, item["url"] or args.url,
-                           args.out_dir, time.time())
+            qid = args.query_id if (single and args.query_id) else item["id"]
+            res = do_query(qid, item["query"], args.corpus, item["url"] or args.url,
+                           args.out_dir, T0 if single else time.time())
             if args.stdout:
-                print(json.dumps({"id": item["id"], **res}, ensure_ascii=False))
-        return 0
+                print(json.dumps({"id": qid, **res}, ensure_ascii=False))
+        if items:
+            return 0
 
-    query = args.query or " ".join(x for x in extra if not x.startswith("-"))
+    query = args.query or " ".join(loose)
     query_id = args.query_id or "query"
     if not query:
         write_output(query_id, REFUSAL, args.out_dir)
-        print("no --query given; wrote a refusal", file=sys.stderr)
+        print("no question given; wrote a refusal", file=sys.stderr)
         return 0
     res = do_query(query_id, query, args.corpus, args.url, args.out_dir, T0)
     if args.stdout:

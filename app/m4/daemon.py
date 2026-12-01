@@ -118,12 +118,21 @@ class Daemon:
                 idx = self.dir_index(cur["source"])
             elif cur.get("mode") == "web" and cur.get("source"):
                 url = cur["source"]
+        question = web.strip_urls(query) or query       # a URL in the question is not a search term
         if (idx is None or not idx.pages) and url:
-            idx = self.web_index(url, query, budget=min(10.0, max(2.0, (deadline - time.time()) * 0.4)))
+            budget = min(10.0, max(2.0, (deadline - time.time()) * 0.4))
+            idx = self.web_index(url, question, budget=budget)
+            if (idx is None or not idx.pages) and url.startswith("https://") and "://" not in query:
+                idx = self.web_index("http://" + url[8:], question, budget=min(budget, 5.0))
+        if (idx is None or not idx.pages) and os.environ.get("M4_WEB_SEARCH", "1") != "0":
+            # No site was given at all: try the open web. With no network this fails fast.
+            found = web.search_web(question, timeout=4.0)
+            if found:
+                idx = web.fetch_pages(found, budget_s=min(8.0, max(2.0, (deadline - time.time()) * 0.4)))
+                log(f"web search: {len(found)} results, {len(idx.pages)} pages read")
         if idx is None or not idx.pages:
             log(f"no pages for query {query[:80]!r}")
             return dict(REFUSAL)
-        question = web.URL_RE.sub(" ", query).strip() or query      # a URL in the question is not a search term
         res = self.engine.answer(idx, question, deadline)
         log(f"Q {query[:90]!r} -> {res['answer']!r} {res['citations']} in {time.time() - t0:.1f}s")
         return res

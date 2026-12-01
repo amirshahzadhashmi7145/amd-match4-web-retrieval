@@ -45,7 +45,7 @@ A refusal is `{"answer": "", "citations": [], "confidence": 0.0}`.
 
 ## Image
 
-`ghcr.io/amirshahzadhashmi7145/amd-match4-agent` (public, no login needed).
+The image reference is given privately in the lablab submission, as the programme rules ask.
 
 Built on the mandated `rocm/pytorch:rocm10.0_ubuntu26.04_py3.14_pytorch_release_2.13.0` base, which
 is left untouched; the build checks that the base layers are identical. Three layers are appended:
@@ -53,7 +53,7 @@ Python packages in `/opt/m4/site`, model weights in `/models/llm`, and the agent
 Nothing is downloaded at evaluation time. `CMD` is `sleep infinity`; there is no server and no port.
 
 ```bash
-docker run -d --network none --name m4 ghcr.io/amirshahzadhashmi7145/amd-match4-agent:v3
+docker run -d --network none --name m4 <image>
 docker cp ./site/. m4:/app/corpus
 docker exec m4 python3 /app/app.py --index /app/corpus
 docker exec m4 python3 /app/app.py --corpus /app/corpus --query-id query_01 --query "…"
