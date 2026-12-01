@@ -1,0 +1,134 @@
+name: image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag
+        default: v1
+      model:
+        description: Hugging Face model repo to ship
+        default: Qwen/Qwen3-4B-Instruct-2507
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  BASE: rocm/pytorch:rocm10.0_ubuntu26.04_py3.14_pytorch_release_2.13.0
+  TAG: ${{ inputs.tag }}
+  MODEL: ${{ inputs.model }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Plumbing test without a model
+        run: |
+          python tests/make_site.py
+          M4_NO_LLM=1 M4_INDEX_DIR=/tmp/m4i M4_OUTPUT_DIR=/tmp/m4o M4_SOCK=/tmp/m4.sock M4_INDEX_WAIT_S=30 \
+            python tests/run_eval.py tests/site tests/site_questions.json --cli | tail -5
+
+      - name: Layer 1, Python packages
+        run: |
+          mkdir -p build/deps/opt/m4/site
+          pip install --no-cache-dir --target build/deps/opt/m4/site -r app/requirements.txt
+          rm -rf build/deps/opt/m4/site/numpy* build/deps/opt/m4/site/torch* build/deps/opt/m4/site/bin
+          du -sh build/deps
+          tar --owner=0 --group=0 --numeric-owner -C build/deps -cf build/deps.tar opt
+
+      - name: Layer 2, model weights
+        run: |
+          pip install -q "huggingface_hub<1.0"
+          mkdir -p build/model/models/llm
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download(os.environ["MODEL"], local_dir="build/model/models/llm",
+                            allow_patterns=["*.json", "*.safetensors", "*.txt", "LICENSE*"])
+          PY
+          rm -rf build/model/models/llm/.cache
+          echo "$MODEL" > build/model/models/llm/SOURCE
+          ls -la build/model/models/llm && du -sh build/model
+          tar --owner=0 --group=0 --numeric-owner -C build/model -cf build/model.tar models
+          rm -rf build/model
+
+      - name: Layer 3, the agent
+        run: |
+          mkdir -p build/app/app
+          cp -r app/. build/app/app/
+          find build/app -name __pycache__ -prune -exec rm -rf {} +
+          mkdir -p build/app/app/corpus build/app/app/output build/app/app/index
+          chmod -R a+rX build/app
+          chmod 1777 build/app/app/corpus build/app/app/output build/app/app/index
+          tar --owner=0 --group=0 --numeric-owner -C build/app -cf build/app.tar app
+          ls -la build/*.tar
+
+      - uses: imjasonh/setup-crane@v0.4
+
+      - name: Append the layers onto the mandated base and push
+        id: push
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/amd-match4-agent
+          crane auth login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
+          crane append --platform linux/amd64 -b "$BASE" \
+            -f build/deps.tar -f build/model.tar -f build/app.tar -t "$IMAGE:$TAG"
+          crane mutate "$IMAGE:$TAG" --workdir /app --cmd sleep,infinity \
+            --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 --env PYTHONUNBUFFERED=1 \
+            --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
+            --label org.opencontainers.image.licenses=MIT \
+            -t "$IMAGE:$TAG"
+          echo "image=$IMAGE:$TAG" >> "$GITHUB_OUTPUT"
+          echo "### Image" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$IMAGE:$TAG\` @ \`$(crane digest "$IMAGE:$TAG")\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the base layers are untouched
+        run: |
+          IMAGE=${{ steps.push.outputs.image }}
+          crane manifest --platform linux/amd64 "$BASE" | jq -r '.layers[].digest' > base.txt
+          crane manifest "$IMAGE" | jq -r '.layers[].digest' > ours.txt
+          echo "base layers: $(wc -l < base.txt), ours: $(wc -l < ours.txt)"
+          head -n "$(wc -l < base.txt)" ours.txt | diff - base.txt
+          echo "base layers identical"
+          crane manifest "$IMAGE" | jq '[.layers[].size] | add / 1073741824 | "compressed GiB: \(.)"'
+          crane config "$IMAGE" | jq '.config | {Cmd, Entrypoint, WorkingDir, Env, User}'
+
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost \
+            /usr/share/swift /usr/local/.ghcup /opt/az /opt/microsoft /opt/google /usr/lib/jvm
+          sudo docker image prune -af
+          df -h / /mnt || true
+      - name: Run the contract flow with no network (CPU runner, so no model answers)
+        run: |
+          IMAGE=${{ needs.build.outputs.image }}
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull -q "$IMAGE"
+          docker image inspect "$IMAGE" --format 'uncompressed bytes: {{.Size}}'
+          python3 tests/make_site.py
+          docker run -d --network none --cap-drop DAC_OVERRIDE --name m4 "$IMAGE"
+          docker cp tests/site/. m4:/app/corpus
+          docker exec m4 python3 -c "import sys; sys.path.insert(0,'/app'); import m4, torch, transformers, pypdf; print('torch', torch.__version__, 'transformers', transformers.__version__); from transformers import AutoTokenizer, AutoConfig; t = AutoTokenizer.from_pretrained('/models/llm', local_files_only=True); print(AutoConfig.from_pretrained('/models/llm').model_type, len(t))"
+          time docker exec -e M4_INDEX_WAIT_S=120 m4 python3 /app/app.py --index /app/corpus
+          time docker exec m4 python3 /app/app.py --corpus /app/corpus --query-id query_01 --query "What is the monthly price of the Team plan?"
+          docker exec m4 cat /app/output/query_01_output.json; echo
+          docker exec m4 sh -c 'tail -20 /app/index/daemon.log; cat /app/index/app.log'

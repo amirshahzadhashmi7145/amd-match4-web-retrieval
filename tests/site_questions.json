@@ -1,0 +1,196 @@
+{
+ "queries": [
+  {
+   "n": 1,
+   "query": "What is the maximum number of nodes on the Strato S2?",
+   "expected_answer": "24",
+   "answer_aliases": [],
+   "expected_citations": [
+    "products/strato-s2.html"
+   ]
+  },
+  {
+   "n": 2,
+   "query": "What is the monthly price of the Team plan?",
+   "expected_answer": "$79",
+   "answer_aliases": [
+    "79"
+   ],
+   "expected_citations": [
+    "pricing.html"
+   ]
+  },
+  {
+   "n": 3,
+   "query": "What is the email address of the support desk?",
+   "expected_answer": "helpdesk@vantor.example",
+   "answer_aliases": [],
+   "expected_citations": [
+    "support/contact.html"
+   ]
+  },
+  {
+   "n": 4,
+   "query": "What monthly uptime does Vantor Cloud guarantee?",
+   "expected_answer": "99.95%",
+   "answer_aliases": [
+    "99.95"
+   ],
+   "expected_citations": [
+    "support/sla.html"
+   ]
+  },
+  {
+   "n": 5,
+   "query": "The incident history lists a storage latency incident in eu-west. Which firmware version resolved the underlying problem?",
+   "expected_answer": "7.4.1",
+   "answer_aliases": [],
+   "expected_citations": [
+    "docs/advisories.html",
+    "support/status-incidents.html"
+   ]
+  },
+  {
+   "n": 6,
+   "query": "Which firmware version resolved advisory VA-0460?",
+   "expected_answer": "7.4.3",
+   "answer_aliases": [],
+   "expected_citations": [
+    "docs/advisories.html"
+   ]
+  },
+  {
+   "n": 7,
+   "query": "How many API requests per minute are allowed by default?",
+   "expected_answer": "600",
+   "answer_aliases": [],
+   "expected_citations": [
+    "docs/api/rate-limits.html"
+   ]
+  },
+  {
+   "n": 8,
+   "query": "Who is the Chief Technology Officer?",
+   "expected_answer": "Jonas Lindqvist",
+   "answer_aliases": [],
+   "expected_citations": [
+    "about/team.html"
+   ]
+  },
+  {
+   "n": 9,
+   "query": "On what date did the Strato S2 go on general sale?",
+   "expected_answer": "3 March 2026",
+   "answer_aliases": [
+    "March 3, 2026",
+    "2026-03-03"
+   ],
+   "expected_citations": [
+    "blog/2026-launch.html"
+   ]
+  },
+  {
+   "n": 10,
+   "query": "What restocking fee applies to opened units?",
+   "expected_answer": "10%",
+   "answer_aliases": [
+    "10"
+   ],
+   "expected_citations": [
+    "legal/returns.html"
+   ]
+  },
+  {
+   "n": 11,
+   "query": "Which port does the admin console use?",
+   "expected_answer": "8443",
+   "answer_aliases": [],
+   "expected_citations": [
+    "docs/install.html"
+   ]
+  },
+  {
+   "n": 12,
+   "query": "What is the warranty period of the Nimbus N4?",
+   "expected_answer": "",
+   "answer_aliases": [],
+   "expected_citations": []
+  },
+  {
+   "n": 13,
+   "query": "How long is an API access token valid?",
+   "expected_answer": "45 minutes",
+   "answer_aliases": [
+    "45"
+   ],
+   "expected_citations": [
+    "docs/api/auth.html"
+   ]
+  },
+  {
+   "n": 14,
+   "query": "What is the SKU of the Nimbus N4?",
+   "expected_answer": "VN-N4-064",
+   "answer_aliases": [],
+   "expected_citations": [
+    "products/index.html"
+   ]
+  },
+  {
+   "n": 15,
+   "query": "What is the emergency phone number for P1 outages?",
+   "expected_answer": "+372 555 0142",
+   "answer_aliases": [],
+   "expected_citations": [
+    "support/contact.html"
+   ]
+  },
+  {
+   "n": 16,
+   "query": "What is the power draw of the Strato S1?",
+   "expected_answer": "450 W",
+   "answer_aliases": [
+    "450"
+   ],
+   "expected_citations": [
+    "products/strato-s1.html"
+   ]
+  },
+  {
+   "n": 17,
+   "query": "Who is the Chief Financial Officer?",
+   "expected_answer": "",
+   "answer_aliases": [],
+   "expected_citations": []
+  },
+  {
+   "n": 18,
+   "query": "In which city is Vantor Cloud headquartered?",
+   "expected_answer": "Tallinn",
+   "answer_aliases": [],
+   "expected_citations": [
+    "about/team.html"
+   ]
+  },
+  {
+   "n": 19,
+   "query": "How many seats are included in the Starter plan?",
+   "expected_answer": "3",
+   "answer_aliases": [],
+   "expected_citations": [
+    "pricing.html"
+   ]
+  },
+  {
+   "n": 20,
+   "query": "What is the first response time for a P2 ticket?",
+   "expected_answer": "4 hours",
+   "answer_aliases": [
+    "4"
+   ],
+   "expected_citations": [
+    "support/sla.html"
+   ]
+  }
+ ]
+}
