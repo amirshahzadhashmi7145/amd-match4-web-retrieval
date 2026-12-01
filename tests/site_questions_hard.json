@@ -1,0 +1,222 @@
+{
+ "queries": [
+  {
+   "n": 1,
+   "query": "How much does it cost each month to be on the Team tier?",
+   "expected_answer": "$79",
+   "answer_aliases": [
+    "79"
+   ],
+   "expected_citations": [
+    "pricing.html"
+   ]
+  },
+  {
+   "n": 2,
+   "query": "Who heads technology at the company?",
+   "expected_answer": "Jonas Lindqvist",
+   "answer_aliases": [],
+   "expected_citations": [
+    "about/team.html"
+   ]
+  },
+  {
+   "n": 3,
+   "query": "What number should I call during a critical outage?",
+   "expected_answer": "+372 555 0142",
+   "answer_aliases": [],
+   "expected_citations": [
+    "support/contact.html"
+   ]
+  },
+  {
+   "n": 4,
+   "query": "Within how many days of delivery can a device be sent back?",
+   "expected_answer": "30 days",
+   "answer_aliases": [
+    "30"
+   ],
+   "expected_citations": [
+    "legal/returns.html"
+   ]
+  },
+  {
+   "n": 5,
+   "query": "What is the largest cluster size the S2 supports?",
+   "expected_answer": "24",
+   "answer_aliases": [
+    "24 nodes"
+   ],
+   "expected_citations": [
+    "products/strato-s2.html"
+   ]
+  },
+  {
+   "n": 6,
+   "query": "After how long does an API token expire?",
+   "expected_answer": "45 minutes",
+   "answer_aliases": [
+    "45"
+   ],
+   "expected_citations": [
+    "docs/api/auth.html"
+   ]
+  },
+  {
+   "n": 7,
+   "query": "Where is the company based?",
+   "expected_answer": "Tallinn",
+   "answer_aliases": [],
+   "expected_citations": [
+    "about/team.html"
+   ]
+  },
+  {
+   "n": 8,
+   "query": "How much storage comes with the cheapest plan?",
+   "expected_answer": "200 GB",
+   "answer_aliases": [
+    "200"
+   ],
+   "expected_citations": [
+    "pricing.html"
+   ]
+  },
+  {
+   "n": 9,
+   "query": "What discount applies when paying yearly?",
+   "expected_answer": "15%",
+   "answer_aliases": [
+    "15"
+   ],
+   "expected_citations": [
+    "pricing.html"
+   ]
+  },
+  {
+   "n": 10,
+   "query": "What is the charge per GB above the included storage?",
+   "expected_answer": "$0.12",
+   "answer_aliases": [
+    "0.12"
+   ],
+   "expected_citations": [
+    "pricing.html"
+   ]
+  },
+  {
+   "n": 11,
+   "query": "In what year was the company founded?",
+   "expected_answer": "2017",
+   "answer_aliases": [],
+   "expected_citations": [
+    "about/team.html"
+   ]
+  },
+  {
+   "n": 12,
+   "query": "What is the burst limit for API requests per minute?",
+   "expected_answer": "1200",
+   "answer_aliases": [],
+   "expected_citations": [
+    "docs/api/rate-limits.html"
+   ]
+  },
+  {
+   "n": 13,
+   "query": "How long did the eu-west storage latency incident last?",
+   "expected_answer": "47 minutes",
+   "answer_aliases": [
+    "47"
+   ],
+   "expected_citations": [
+    "support/status-incidents.html"
+   ]
+  },
+  {
+   "n": 14,
+   "query": "Which appliance is meant for data centres, and what is its raw storage?",
+   "expected_answer": "40 TB",
+   "answer_aliases": [
+    "40"
+   ],
+   "expected_citations": [
+    "products/nimbus-n4.html"
+   ]
+  },
+  {
+   "n": 15,
+   "query": "How long do refresh tokens last?",
+   "expected_answer": "30 days",
+   "answer_aliases": [
+    "30"
+   ],
+   "expected_citations": [
+    "docs/api/auth.html"
+   ]
+  },
+  {
+   "n": 16,
+   "query": "What was the Team plan's monthly price in 2025?",
+   "expected_answer": "$59",
+   "answer_aliases": [
+    "59"
+   ],
+   "expected_citations": [
+    "pricing-2025.html"
+   ]
+  },
+  {
+   "n": 17,
+   "query": "What service credit is given for a missed P1 response?",
+   "expected_answer": "10%",
+   "answer_aliases": [
+    "10"
+   ],
+   "expected_citations": [
+    "support/sla.html"
+   ]
+  },
+  {
+   "n": 18,
+   "query": "Which languages does the support desk handle?",
+   "expected_answer": "English, Estonian, German",
+   "answer_aliases": [],
+   "expected_citations": [
+    "support/contact.html"
+   ]
+  },
+  {
+   "n": 19,
+   "query": "What is the price of the Nimbus N4 appliance?",
+   "expected_answer": "",
+   "answer_aliases": [],
+   "expected_citations": []
+  },
+  {
+   "n": 20,
+   "query": "How many employees does Vantor Cloud have?",
+   "expected_answer": "",
+   "answer_aliases": [],
+   "expected_citations": []
+  },
+  {
+   "n": 21,
+   "query": "Which firmware release fixes the bonded links problem?",
+   "expected_answer": "7.4.3",
+   "answer_aliases": [],
+   "expected_citations": [
+    "docs/advisories.html"
+   ]
+  },
+  {
+   "n": 22,
+   "query": "What is the SKU of the regional site appliance?",
+   "expected_answer": "VS-S2-024",
+   "answer_aliases": [],
+   "expected_citations": [
+    "products/index.html"
+   ]
+  }
+ ]
+}

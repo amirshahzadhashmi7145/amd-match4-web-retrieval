@@ -135,6 +135,7 @@ class Index:
         self.pages: dict[str, Page] = {}
         self.failures: list[dict] = []
         self.chunks: list[Chunk] = []
+        self.page_chunks: dict[str, list[Chunk]] = {}
         self.postings: dict[str, list[tuple[int, int]]] = {}
         self.lengths: list[int] = []
         self.avg_len = 1.0
@@ -194,6 +195,9 @@ class Index:
             # home page, so a fact that lives only in the footer is still findable, once.
             self._chunk_page(page, set() if page is home else boiler)
 
+        self.page_chunks = defaultdict(list)
+        for ch in self.chunks:
+            self.page_chunks[ch.page.id].append(ch)
         postings: dict[str, list[tuple[int, int]]] = defaultdict(list)
         self.lengths = []
         for i, ch in enumerate(self.chunks):

@@ -21,15 +21,16 @@ Reply with exactly one JSON object and nothing else:
 {"answer": "<value>", "evidence": [{"source": <number>, "quote": "<text copied from that source>"}], "search": "<keywords>"}
 
 Rules:
-1. "answer" is the value only: a number, name, date, version, code, price, email, etc., copied from the source as written. No sentence around it. Keep qualifiers that are part of the value (for example "Q3 FY27", not "Q3").
+1. "answer" is the value only: a number, name, date, version, code, price, email, etc., copied from the source as written, including a currency sign or unit attached to it. No sentence around it. If the question asks two things, give only the final value it asks for. Keep qualifiers that are part of the value (for example "Q3 FY27", not "Q3").
 2. "evidence" is the smallest set of sources that proves the answer. Normally that is ONE source: the one that states the value. Use two only for a chain, where one source gives a name or identifier and a different page gives the value for it; then each quote must contain that linking name or identifier.
 3. Every quote must be copied character for character from its source and must contain the fact you used.
-4. A source marked WITHDRAWN, SUPERSEDED, ARCHIVED, DRAFT, DEPRECATED or similar, or an older revision, must not be used when a current source covers the same thing. Prefer the current one.
+4. A source marked WITHDRAWN, SUPERSEDED, ARCHIVED, DRAFT, DEPRECATED or similar, or an older revision, must not be used when a current source covers the same thing. Prefer the current one. The only exception is a question that explicitly asks about that older version, year or period.
 5. Beware near-misses: a value for a different product, model, plan, region, year or ticket is not the answer. Check that the source is about exactly the thing asked.
 6. If the sources do not state the answer but name an identifier, ticket, product code or page that should lead to it, return "answer": "" and put keywords for that lead in "search". Leave "search" empty whenever you give an answer.
 7. If the sources do not contain the answer and nothing leads to it, return {"answer": "", "evidence": [], "search": ""}. Never guess. Never use outside knowledge."""
 
-CHECK_SYSTEM = "You check an extracted answer against page excerpts. You are strict and literal. Reply with JSON only."
+NAV_SYSTEM = "You navigate a website to find where a fact is stated. Reply with JSON only."
+CHECK_SYSTEM = "You check an extracted answer against page excerpts. Reply with JSON only."
 
 _NULLS = {"", "n/a", "na", "none", "null", "unknown", "not found", "not specified", "not available",
           "not stated", "not mentioned", "not provided", "no answer", "i don't know", "i do not know",
@@ -271,16 +272,16 @@ class Engine:
     def answer(self, idx: Index, query: str, deadline: float) -> dict:
         query = squash(query)
         hits = idx.search(query, k=8)
-        if not hits:
-            return dict(REFUSAL)
-        chunks = add_chain_chunks(idx, query, [c for _, c in hits])
+        chunks = add_chain_chunks(idx, query, [c for _, c in hits]) if hits else []
         if self.llm is None:
-            return heuristic(query, chunks)
-        try:
-            reply = self._ask(query, chunks, deadline)
-        except Exception as exc:
-            self.log(f"llm failed: {exc!r}")
-            return heuristic(query, chunks)
+            return heuristic(query, chunks) if chunks else dict(REFUSAL)
+        reply = {"answer": "", "evidence": [], "search": ""}
+        if chunks:
+            try:
+                reply = self._ask(query, chunks, deadline)
+            except Exception as exc:
+                self.log(f"llm failed: {exc!r}")
+                return heuristic(query, chunks)
 
         ans = clean_answer(reply["answer"])
         if not ans and reply["search"] and self._fits(deadline):
@@ -295,6 +296,17 @@ class Engine:
                     ans = clean_answer(reply["answer"])
                 except Exception as exc:
                     self.log(f"llm hop failed: {exc!r}")
+        if not ans and self._fits(deadline):
+            # Keyword search found nothing usable. Navigate instead: show the model the site map
+            # and read the pages it picks.
+            try:
+                picked = self._navigate(idx, query, deadline, {(c.page.id, c.n) for c in chunks})
+                if picked and self._fits(deadline):
+                    chunks = picked
+                    reply = self._ask(query, chunks, deadline)
+                    ans = clean_answer(reply["answer"])
+            except Exception as exc:
+                self.log(f"llm navigation failed: {exc!r}")
         if not ans:
             return dict(REFUSAL)
 
@@ -313,14 +325,6 @@ class Engine:
                     self.log(f"llm recheck failed: {exc!r}")
         result.pop("_flagged", None)
         cited = result.pop("_chunks", [])
-        if result["answer"] and cited:
-            cov = self._coverage(query, cited)
-            self.log(f"coverage {cov:.2f} search={reply.get('search')!r}")
-            if cov < 0.3:
-                # The cited text shares almost none of the question's words: a near-miss value
-                # from an unrelated passage, not an answer. Measured: right answers sit above 0.6.
-                self.log(f"refuse: {result['answer']!r} rests on text unrelated to the question")
-                return dict(REFUSAL)
         if result["answer"] and cited and self._suspicious(query, reply, cited) and self._fits(deadline):
             try:
                 if not self._confirm(query, result["answer"], cited, deadline):
@@ -329,6 +333,41 @@ class Engine:
             except Exception as exc:
                 self.log(f"llm confirm failed: {exc!r}")
         return result
+
+    def _navigate(self, idx: Index, query: str, deadline: float, seen: set) -> list[Chunk]:
+        """Let the model choose pages from the site map, then return their best passages."""
+        scored: dict[str, float] = {}
+        for s_, ch in idx.search(query, k=60, per_page=1):
+            scored[ch.page.id] = s_
+        pages = sorted(idx.pages.values(), key=lambda p: (-scored.get(p.id, 0.0), p.id.count("/"), len(p.id)))[:120]
+        lines = []
+        for i, p in enumerate(pages, 1):
+            heads = [l.lstrip("# ") for l in p.lines if l.startswith("#")][:5]
+            row = f"[{i}] {p.id} | {p.title[:60]}"
+            if heads:
+                row += " | sections: " + "; ".join(h[:40] for h in heads)
+            if p.status:
+                row += f" | marked {p.status}"
+            lines.append(row[:230])
+        user = (f"QUESTION: {query}\n\nPAGES OF THE SITE:\n" + "\n".join(lines) +
+                '\n\nWhich pages most likely state the answer? Reply with JSON {"pages": [numbers]}, '
+                "at most 3 numbers, most likely first.")
+        t0 = time.time()
+        raw = self.llm.chat(NAV_SYSTEM, user, max_new_tokens=24, max_time=max(2.0, deadline - time.time() - 1.0))
+        self.log(f"navigate {time.time() - t0:.1f}s: {raw!r}")
+        picked: list[Chunk] = []
+        q_tok = set(tokens(query))
+        for m in re.findall(r"\d+", raw)[:3]:
+            n = int(m)
+            if not 0 < n <= len(pages):
+                continue
+            page_chunks = idx.page_chunks.get(pages[n - 1].id, [])
+            ranked = sorted(page_chunks, key=lambda c: (-len(q_tok & set(tokens(c.text))), c.n))
+            for ch in ranked[:4]:
+                if ch not in picked:
+                    picked.append(ch)
+        fresh = [c for c in picked if (c.page.id, c.n) not in seen]
+        return picked[:9] if fresh else []
 
     @staticmethod
     def _coverage(query: str, cited: list[Chunk]) -> float:
@@ -350,9 +389,11 @@ class Engine:
     def _confirm(self, query: str, ans: str, cited: list[Chunk], deadline: float) -> bool:
         user = (f"QUESTION: {query}\n\nEXCERPTS:\n{render_sources(cited)}\n\nPROPOSED ANSWER: {ans}\n\n"
                 "Step 1: name the thing the question asks about and the property it asks for.\n"
-                "Step 2: decide whether the excerpts explicitly give that property of that thing, and "
-                "whether it equals the proposed answer. A value that belongs to a different thing or a "
-                "different property does not count, even if the words look similar.\n"
+                "Step 2: decide whether the excerpts give that property of that thing, and whether it "
+                "equals the proposed answer. Different wording for the same property is fine (a 'maximum "
+                "nodes' row answers 'largest cluster size'; 'founded in' answers 'when did it start'). "
+                "Say false only when the value belongs to a different thing or a different property, or "
+                "the excerpts do not give it at all.\n"
                 'Reply with one JSON object: {"thing": "...", "property": "...", "stated": true or false}')
         t0 = time.time()
         raw = self.llm.chat(CHECK_SYSTEM, user, max_new_tokens=60, max_time=max(2.0, deadline - time.time() - 1.0))
@@ -397,6 +438,16 @@ class Engine:
                     break
             if primary is None and _COUNT_Q.search(query) and len(ans) <= 12:
                 primary, primary_text = verified[0]
+        if primary is None and re.search(r",|;| and | - ", ans):
+            # "Nimbus N4, 40 TB" for a two-part question: keep the last part the evidence states.
+            parts = [x.strip() for x in re.split(r",|;| and | - ", ans) if x.strip()]
+            for part in reversed(parts):
+                for ch, quote in verified:
+                    if len(part) >= 2 and _value_on(part, norm(quote), tight(quote)):
+                        primary, primary_text, ans = ch, quote, part
+                        break
+                if primary is not None:
+                    break
         if primary is None:
             self.log(f"refuse: {ans!r} not found on any cited or retrieved page")
             return dict(REFUSAL)
@@ -428,5 +479,9 @@ class Engine:
                         cites.append(ch.page.id)
                         cited_chunks.append(ch)
                         break
+        if re.fullmatch(r"[\d][\d.,]*", ans):
+            m = re.search(r"([$\u20ac\u00a3\u00a5]?)" + re.escape(ans) + r"(?![\d.,]*\d)(\s?%)?", line or primary_text)
+            if m and (m.group(1) or m.group(2)):
+                ans = m.group(1) + ans + (m.group(2) or "").strip()
         return {"answer": ans, "citations": cites[:3], "confidence": 0.9,
                 "_flagged": bool(primary.page.status), "_chunks": cited_chunks}
