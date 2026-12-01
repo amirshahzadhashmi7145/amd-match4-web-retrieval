@@ -99,6 +99,10 @@ def local_answer(query: str, corpus: str) -> dict:
 
 def do_query(query_id: str, query: str, corpus: str, url: str, out_dir: str, t_start: float) -> dict:
     write_output(query_id, REFUSAL, out_dir)            # a valid file exists from the first instant
+    if corpus and not re.match(r"https?://", corpus, re.I):
+        corpus = os.path.abspath(corpus)                # the daemon has a different working directory
+    elif corpus:
+        url, corpus = url or corpus, ""                 # a URL passed as the corpus is a start URL
     result = dict(REFUSAL)
     try:
         left = QUERY_BUDGET_S - (time.time() - t_start)
@@ -106,15 +110,23 @@ def do_query(query_id: str, query: str, corpus: str, url: str, out_dir: str, t_s
             result = service.request({"op": "query", "query": query, "corpus": corpus, "url": url,
                                       "budget_s": max(3.0, left - 3.0)}, timeout=max(4.0, left - 1.0))
         except Exception as exc:
-            # Daemon missing, dead or too slow: answer with retrieval and plain code instead.
-            service.log_line("app.log", f"query {query_id}: daemon unavailable ({exc!r}), local fallback")
+            service.log_line("app.log", f"query {query_id}: daemon unavailable ({exc!r})")
             if isinstance(exc, (FileNotFoundError, ConnectionRefusedError)):
+                # No resident service (the index pass never ran, or it died). Start one and give it
+                # a few seconds; it answers without the model if the model is not up in time.
                 try:
-                    service.spawn_daemon()              # warm for the next question
-                except Exception:
-                    pass
+                    service.spawn_daemon()
+                    t_wait = time.time() + min(8.0, max(0.0, QUERY_BUDGET_S - (time.time() - t_start) - 8.0))
+                    while time.time() < t_wait and not service.ping(timeout=0.5):
+                        time.sleep(0.25)
+                    left = QUERY_BUDGET_S - (time.time() - t_start)
+                    result = service.request({"op": "query", "query": query, "corpus": corpus, "url": url,
+                                              "budget_s": max(3.0, left - 3.0)}, timeout=max(4.0, left - 1.0))
+                    return write_output(query_id, result, out_dir)
+                except Exception as exc2:
+                    service.log_line("app.log", f"query {query_id}: cold start failed ({exc2!r})")
             if QUERY_BUDGET_S - (time.time() - t_start) > 1.0:
-                result = local_answer(query, corpus)
+                result = local_answer(query, corpus)    # retrieval and plain code, no model
     except Exception as exc:
         service.log_line("app.log", f"query {query_id} failed: {exc!r}")
         result = dict(REFUSAL)

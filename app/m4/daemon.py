@@ -123,7 +123,8 @@ class Daemon:
         if idx is None or not idx.pages:
             log(f"no pages for query {query[:80]!r}")
             return dict(REFUSAL)
-        res = self.engine.answer(idx, query, deadline)
+        question = web.URL_RE.sub(" ", query).strip() or query      # a URL in the question is not a search term
+        res = self.engine.answer(idx, question, deadline)
         log(f"Q {query[:90]!r} -> {res['answer']!r} {res['citations']} in {time.time() - t0:.1f}s")
         return res
 

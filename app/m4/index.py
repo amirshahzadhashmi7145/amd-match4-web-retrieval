@@ -104,13 +104,19 @@ class Page:
 
 
 class Chunk:
-    __slots__ = ("page", "head", "text", "n")
+    __slots__ = ("page", "head", "text", "n", "_norm")
 
     def __init__(self, page: Page, head: str, text: str, n: int):
         self.page = page
         self.head = head
         self.text = text
         self.n = n
+        self._norm = None
+
+    def text_norm(self) -> str:
+        if self._norm is None:
+            self._norm = norm(self.text)
+        return self._norm
 
 
 def detect_status(page_id: str, title: str, lines: list[str]) -> str:
@@ -181,9 +187,12 @@ class Index:
             cut = max(4, int(n_pages * 0.5))
             boiler = {line for line, c in seen.items() if c >= cut}
 
+        home = self._home_page() if boiler else None
         self.chunks = []
         for page in self.pages.values():
-            self._chunk_page(page, boiler)
+            # Lines repeated across the site (menus, footers) are dropped everywhere except the
+            # home page, so a fact that lives only in the footer is still findable, once.
+            self._chunk_page(page, set() if page is home else boiler)
 
         postings: dict[str, list[tuple[int, int]]] = defaultdict(list)
         self.lengths = []
@@ -201,6 +210,17 @@ class Index:
         self.avg_len = (sum(self.lengths) / len(self.lengths)) if self.lengths else 1.0
         if not self.built_at:
             self.built_at = time.time()
+
+    def _home_page(self):
+        best = None
+        for page in self.pages.values():
+            low = page.id.lower().rstrip("/")
+            name = low.rsplit("/", 1)[-1]
+            is_index = name in ("index.html", "index.htm", "home.html", "default.html") or low.count("/") <= 2 and "://" in low
+            rank = (0 if is_index else 1, low.count("/"), len(low))
+            if best is None or rank < best[0]:
+                best = (rank, page)
+        return best[1] if best else None
 
     def _chunk_page(self, page: Page, boiler: set[str]):
         title = page.title or page.id
@@ -293,7 +313,7 @@ class Index:
         for ch in self.chunks:
             if exclude_pages and ch.page.id in exclude_pages:
                 continue
-            if needle_n in norm(ch.text):
+            if needle_n in ch.text_norm():
                 out.append(ch)
                 if len(out) >= limit:
                     break
