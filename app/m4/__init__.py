@@ -6,4 +6,4 @@ import sys
 # site-packages, so the mandated base stays byte-for-byte untouched.
 _EXTRA = os.environ.get("M4_SITE", "/opt/m4/site")
 if os.path.isdir(_EXTRA) and _EXTRA not in sys.path:
-    sys.path.insert(0, _EXTRA)
+    sys.path.append(_EXTRA)      # after the base image's own packages, so those always win

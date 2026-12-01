@@ -1,3 +1,4 @@
-# The base image ships torch and PIL only. These are installed into /opt/m4/site.
+# The base image ships torch and PIL only. These go into /opt/m4/site, a layer of their own.
 transformers==4.57.6
+jinja2>=3.1
 pypdf>=5.0

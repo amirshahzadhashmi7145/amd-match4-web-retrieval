@@ -191,6 +191,17 @@
    "expected_citations": [
     "support/sla.html"
    ]
+  },
+  {
+   "n": 21,
+   "query": "What is the rated airflow of the Nimbus N4?",
+   "expected_answer": "310 CFM",
+   "answer_aliases": [
+    "310"
+   ],
+   "expected_citations": [
+    "products/nimbus-n4.html"
+   ]
   }
  ]
 }

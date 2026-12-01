@@ -370,21 +370,61 @@ def build_from_dir(root: str) -> Index:
         idx.failures.append({"path": root, "error": f"walk: {exc}"})
 
     raw_links: dict[str, list[tuple[str, str]]] = {}
+    raw_images: dict[str, list[str]] = {}
+    all_files = {os.path.relpath(f, root).replace(os.sep, "/").lower():
+                 os.path.relpath(f, root).replace(os.sep, "/") for f in files}
+
+    def read(full: str, rel: str) -> bytes:
+        if os.path.islink(full) and not os.path.realpath(full).startswith(os.path.realpath(root)):
+            raise ValueError("symlink outside the corpus")
+        with open(full, "rb") as fh:
+            data = fh.read(textio.MAX_BYTES + 1)
+        if not data:
+            raise ValueError("empty file")
+        return data
+
+    image_files: list[tuple[str, str]] = []
     for full in files:
         rel = os.path.relpath(full, root).replace(os.sep, "/")
+        if textio.is_image_name(rel):
+            image_files.append((full, rel))
+            continue
         try:
-            if os.path.islink(full) and not os.path.realpath(full).startswith(os.path.realpath(root)):
-                raise ValueError("symlink outside the corpus")
-            with open(full, "rb") as fh:
-                data = fh.read(textio.MAX_BYTES + 1)
-            if not data:
-                raise ValueError("empty file")
-            doc = textio.parse_bytes(data, rel)
+            doc = textio.parse_bytes(read(full, rel), rel)
             if not doc.lines:
                 raise ValueError("no text extracted")
-            page = Page(rel, doc.title, doc.lines, [], "", doc.kind)
-            idx.add_page(page)
+            idx.add_page(Page(rel, doc.title, doc.lines, [], "", doc.kind))
             raw_links[rel] = doc.links
+            raw_images[rel] = doc.images
+        except Exception as exc:
+            idx.failures.append({"path": rel, "error": f"{type(exc).__name__}: {exc}"[:200]})
+
+    # Text printed inside images. An image shown on exactly one page becomes part of that page;
+    # a standalone image is a page of its own; one repeated across many pages is decoration.
+    shown_on: dict[str, list[str]] = defaultdict(list)
+    for pid, srcs in raw_images.items():
+        for src in srcs:
+            target = _resolve_link(src, pid, all_files)
+            if target and pid not in shown_on[target]:
+                shown_on[target].append(pid)
+    textio.OCR_STATE["deadline"] = time.time() + float(os.environ.get("M4_OCR_BUDGET_S", "150"))
+    textio.OCR_STATE["count"] = 0
+    image_files.sort(key=lambda fr: (len(shown_on.get(fr[1], [])) != 1, fr[1]))
+    for full, rel in image_files:
+        hosts = shown_on.get(rel, [])
+        try:
+            if len(hosts) > 3:
+                raise ValueError("image repeated across pages, treated as decoration")
+            if os.path.getsize(full) < 1500:
+                raise ValueError("image too small to hold text")
+            doc = textio.parse_bytes(read(full, rel), rel)
+            if len(hosts) == 1:
+                page = idx.pages[hosts[0]]
+                name = rel.rsplit("/", 1)[-1]
+                page.lines.extend(f"[text in image {name}] {line}" for line in doc.lines)
+                page._norm = page._tight = None
+            else:
+                idx.add_page(Page(rel, re.sub(r"[-_.]+", " ", rel.rsplit("/", 1)[-1]), doc.lines, [], "", "image"))
         except Exception as exc:
             idx.failures.append({"path": rel, "error": f"{type(exc).__name__}: {exc}"[:200]})
 

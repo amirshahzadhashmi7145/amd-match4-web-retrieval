@@ -8,7 +8,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
+import time
 import zipfile
 from html.parser import HTMLParser
 from xml.etree import ElementTree as ET
@@ -35,13 +37,14 @@ _BINARY_EXT = {".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp4", ".mp3", ".wav"
 
 
 class Doc:
-    __slots__ = ("title", "lines", "links", "kind")
+    __slots__ = ("title", "lines", "links", "kind", "images")
 
-    def __init__(self, title="", lines=None, links=None, kind="text"):
+    def __init__(self, title="", lines=None, links=None, kind="text", images=None):
         self.title = title
         self.lines = lines or []
         self.links = links or []   # (href, anchor text)
         self.kind = kind
+        self.images = images or [] # src of every <img> on the page
 
 
 def squash(text: str) -> str:
@@ -88,6 +91,7 @@ class _HTML(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.lines: list[str] = []
         self.links: list[tuple[str, str]] = []
+        self.images: list[str] = []
         self.title = ""
         self.buf: list[str] = []
         self.prefix = ""
@@ -158,6 +162,9 @@ class _HTML(HTMLParser):
             self._flush()
             return
         if tag == "img":
+            src = (attrs.get("src") or attrs.get("data-src") or "").strip()
+            if src and not src.startswith("data:"):
+                self.images.append(src)
             alt = squash(attrs.get("alt", ""))
             if alt:
                 self._text(f" [image: {alt}] ")
@@ -337,7 +344,7 @@ def parse_html(raw: str) -> Doc:
             if line.startswith("# "):
                 title = line[2:]
                 break
-    return Doc(title=title, lines=parser.lines, links=parser.links, kind="html")
+    return Doc(title=title, lines=parser.lines, links=parser.links, kind="html", images=parser.images)
 
 
 def decode(data: bytes) -> str:
@@ -485,14 +492,86 @@ def parse_xlsx(data: bytes) -> Doc:
     return Doc(lines=lines[:MAX_LINES], kind="xlsx")
 
 
+# -- text inside images -------------------------------------------------------
+OCR_STATE = {"engine": None, "failed": False, "deadline": None, "count": 0, "max": 250}
+
+
+def ocr_available() -> bool:
+    if OCR_STATE["failed"] or os.environ.get("M4_OCR") == "0":
+        return False
+    if OCR_STATE["engine"] is None:
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+            OCR_STATE["engine"] = RapidOCR()
+        except Exception:
+            OCR_STATE["failed"] = True
+            return False
+    return True
+
+
+def parse_image(data: bytes) -> Doc:
+    """Read the text printed in an image, keeping its row layout so labels stay next to values."""
+    if not ocr_available():
+        raise ValueError("image, and no OCR engine available")
+    if OCR_STATE["deadline"] and time.time() > OCR_STATE["deadline"]:
+        raise ValueError("image skipped: OCR time budget used up")
+    if OCR_STATE["count"] >= OCR_STATE["max"]:
+        raise ValueError("image skipped: OCR image limit reached")
+    import cv2
+    import numpy as np
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("image could not be decoded")
+    h, w = img.shape[:2]
+    if h < 20 or w < 40:
+        raise ValueError("image too small to hold text")
+    if max(h, w) > 2400:
+        scale = 2400 / max(h, w)
+        img = cv2.resize(img, (int(w * scale), int(h * scale)))
+    OCR_STATE["count"] += 1
+    result, _ = OCR_STATE["engine"](img)
+    items = []
+    for box, text, conf in result or []:
+        text = squash(str(text))
+        if not text or float(conf) < 0.5:
+            continue
+        ys = [pt[1] for pt in box]
+        xs = [pt[0] for pt in box]
+        items.append(((min(ys) + max(ys)) / 2, min(xs), max(ys) - min(ys), text))
+    if not items:
+        raise ValueError("no text found in image")
+    items.sort()
+    heights = sorted(i[2] for i in items)
+    tol = max(6.0, heights[len(heights) // 2] * 0.6)
+    rows: list[list] = []
+    for it in items:
+        if rows and abs(it[0] - rows[-1][-1][0]) <= tol:
+            rows[-1].append(it)
+        else:
+            rows.append([it])
+    cells = [[t for _, _, _, t in sorted(r, key=lambda i: i[1])] for r in rows]
+    lines = [" | ".join(r) for r in cells]
+    for a, b in zip(cells, cells[1:]):
+        if len(a) == len(b) >= 3:                      # a labelled grid: pair each label with its value
+            lines.append(" | ".join(f"{x}: {y}" for x, y in zip(a, b)))
+    return Doc(lines=lines[:400], kind="image")
+
+
+def is_image_name(name: str) -> bool:
+    low = name.lower().split("?")[0]
+    return "." in low and "." + low.rsplit(".", 1)[-1] in _IMAGE_EXT
+
+
 def parse_bytes(data: bytes, name: str, content_type: str = "") -> Doc:
     """Parse one file or HTTP body. Raises ValueError when nothing can be read."""
     low = name.lower().split("?")[0]
     ext = "." + low.rsplit(".", 1)[-1] if "." in low.rsplit("/", 1)[-1] else ""
     ctype = content_type.lower()
     data = data[:MAX_BYTES]
-    if ext in _IMAGE_EXT or ctype.startswith(("image/", "audio/", "video/", "font/")):
-        raise ValueError("image or media file, no text layer")
+    if ext in _IMAGE_EXT or ctype.startswith("image/"):
+        return parse_image(data)
+    if ctype.startswith(("audio/", "video/", "font/")):
+        raise ValueError("media file, no text layer")
     if ext == ".pdf" or data[:5] == b"%PDF-" or "pdf" in ctype:
         return parse_pdf(data)
     if ext == ".docx" or "wordprocessingml" in ctype:

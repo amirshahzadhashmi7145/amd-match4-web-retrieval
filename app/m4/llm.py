@@ -23,7 +23,7 @@ class HFBackend:
             else:
                 raise RuntimeError("no GPU visible to torch; refusing to load the model on the CPU")
         self.device = device
-        dtype = torch.bfloat16 if device != "cpu" else torch.float32
+        dtype = torch.bfloat16 if (device != "cpu" or os.environ.get("M4_CPU_BF16") == "1") else torch.float32
         t0 = time.time()
         self.tok = AutoTokenizer.from_pretrained(model_dir, local_files_only=True)
         try:

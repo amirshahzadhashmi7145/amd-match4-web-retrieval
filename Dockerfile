@@ -6,9 +6,10 @@ FROM rocm/pytorch:rocm10.0_ubuntu26.04_py3.14_pytorch_release_2.13.0
 WORKDIR /app
 
 # 1. Python packages, kept out of the base image's site-packages. numpy and torch come from the base.
-COPY app/requirements.txt /tmp/requirements.txt
+COPY app/requirements.txt app/requirements-ocr.txt /tmp/
 RUN pip install --no-cache-dir --target /opt/m4/site -r /tmp/requirements.txt \
- && rm -rf /opt/m4/site/numpy* /opt/m4/site/torch* /opt/m4/site/bin /tmp/requirements.txt
+ && pip install --no-cache-dir --target /opt/m4/site --no-deps -r /tmp/requirements-ocr.txt \
+ && cd /opt/m4/site && rm -rf numpy* torch* bin PIL pillow* Pillow* sympy* mpmath* /tmp/requirements*.txt
 
 # 2. Model weights. Evaluation has no network, so they ship in the image.
 #    Fetch first:  hf download Qwen/Qwen3-4B-Instruct-2507 --local-dir models/llm

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write the fixture website used for local scoring. Vantor Cloud and its products are invented."""
-import json, os, sys
+import json, os, shutil, sys
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "site")
 
@@ -83,7 +83,14 @@ page("products/nimbus-n4.html", "Nimbus N4", """
 <tr><th>Maximum nodes</th><td>64</td></tr>
 <tr><th>Raw storage</th><td>40 TB</td></tr>
 <tr><th>Power draw</th><td>1900 W</td></tr>
-</table>""")
+</table>
+<p>Rating plate:</p>
+<img src="../assets/n4-rating-plate.png" alt="Nimbus N4 rating plate">""")
+
+_assets = os.path.join(os.path.dirname(os.path.abspath(__file__)), "site_assets")
+os.makedirs(os.path.join(OUT, "assets"), exist_ok=True)
+for _name in os.listdir(_assets):
+    shutil.copy(os.path.join(_assets, _name), os.path.join(OUT, "assets", _name))
 
 page("pricing.html", "Pricing", """
 <h1>Managed service plans</h1>
@@ -195,6 +202,7 @@ Q = [
  ("In which city is Vantor Cloud headquartered?", "Tallinn", [], ["about/team.html"]),
  ("How many seats are included in the Starter plan?", "3", [], ["pricing.html"]),
  ("What is the first response time for a P2 ticket?", "4 hours", ["4"], ["support/sla.html"]),
+ ("What is the rated airflow of the Nimbus N4?", "310 CFM", ["310"], ["products/nimbus-n4.html"]),
 ]
 with open(os.path.join(os.path.dirname(OUT.rstrip("/")), "site_questions.json"), "w", encoding="utf-8") as fh:
     json.dump({"queries": [{"n": i, "query": q, "expected_answer": a, "answer_aliases": al,

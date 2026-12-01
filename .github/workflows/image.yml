@@ -51,7 +51,9 @@ jobs:
         run: |
           mkdir -p build/deps/opt/m4/site
           pip install --no-cache-dir --target build/deps/opt/m4/site -r app/requirements.txt
-          rm -rf build/deps/opt/m4/site/numpy* build/deps/opt/m4/site/torch* build/deps/opt/m4/site/bin
+          pip install --no-cache-dir --target build/deps/opt/m4/site --no-deps -r app/requirements-ocr.txt
+          # numpy, torch, Pillow and torch's own dependencies stay the base image's.
+          cd build/deps/opt/m4/site && rm -rf numpy* torch* bin PIL pillow* Pillow* sympy* mpmath* && cd -
           du -sh build/deps
           tar --owner=0 --group=0 --numeric-owner -C build/deps -cf build/deps.tar opt
 
@@ -138,8 +140,13 @@ jobs:
           python3 tests/make_site.py
           docker run -d --network none --cap-drop DAC_OVERRIDE --name m4 "$IMAGE"
           docker cp tests/site/. m4:/app/corpus
-          docker exec m4 python3 -c "import sys; sys.path.insert(0,'/app'); import m4, torch, transformers, pypdf; print('torch', torch.__version__, 'transformers', transformers.__version__); from transformers import AutoTokenizer, AutoConfig; t = AutoTokenizer.from_pretrained('/models/llm', local_files_only=True); print(AutoConfig.from_pretrained('/models/llm').model_type, len(t))"
+          docker exec m4 python3 -c "import sys; sys.path.insert(0,'/app'); import m4, torch, numpy, PIL, transformers, pypdf; print('torch', torch.__version__, torch.__file__); print('numpy', numpy.__version__, numpy.__file__); print('PIL', PIL.__file__); print('transformers', transformers.__version__, transformers.__file__); from transformers import AutoTokenizer, AutoConfig; t = AutoTokenizer.from_pretrained('/models/llm', local_files_only=True); print(AutoConfig.from_pretrained('/models/llm').model_type, len(t)); print(t.apply_chat_template([{'role':'user','content':'hi'}], tokenize=False, add_generation_prompt=True)[:60].replace(chr(10),' '))"
+          docker exec m4 python3 -c "import sys; sys.path.insert(0,'/app'); import m4; from m4 import textio; print('ocr available:', textio.ocr_available()); print(textio.parse_bytes(open('/app/corpus/assets/n4-rating-plate.png','rb').read(), 'plate.png').lines)"
           time docker exec -e M4_INDEX_WAIT_S=120 m4 python3 /app/app.py --index /app/corpus
           time docker exec m4 python3 /app/app.py --corpus /app/corpus --query-id query_01 --query "What is the monthly price of the Team plan?"
           docker exec m4 cat /app/output/query_01_output.json; echo
           docker exec m4 sh -c 'tail -20 /app/index/daemon.log; cat /app/index/app.log'
+      - name: Load the shipped weights and generate a few tokens on the CPU (slow, proves the model loads)
+        timeout-minutes: 25
+        run: |
+          docker exec -e M4_ALLOW_CPU=1 -e M4_CPU_BF16=1 m4 python3 -c "import sys, time; sys.path.insert(0,'/app'); import m4; from m4.llm import HFBackend; t=time.time(); b = HFBackend('/models/llm', log=print); print(repr(b.chat('You reply briefly.', 'Reply with the single word OK.', max_new_tokens=4, max_time=900)), round(time.time()-t), 's')"

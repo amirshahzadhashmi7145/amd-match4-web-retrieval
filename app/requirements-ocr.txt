@@ -1,0 +1,13 @@
+# Text inside images. Installed with --no-deps so the headless OpenCV build is used
+# (the container has no libGL) and numpy/Pillow stay the base image's own.
+rapidocr-onnxruntime==1.2.3
+opencv-python-headless
+onnxruntime
+pyclipper
+shapely
+six
+pyyaml
+flatbuffers
+protobuf
+coloredlogs
+humanfriendly

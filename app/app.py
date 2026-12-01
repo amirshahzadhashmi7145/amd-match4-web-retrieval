@@ -56,8 +56,15 @@ def do_index(source: str) -> int:
     """Index the site and bring the model up. Never raises: a bad file must not cost the run."""
     service.ensure_dirs()
     source = source or service.DEFAULT_CORPUS
+    is_url = bool(re.match(r"https?://", source, re.I))
+    proc = None
+    try:                                    # start loading the model first; indexing runs meanwhile
+        if not service.ping():
+            proc = service.spawn_daemon()
+    except Exception as exc:
+        service.log_line("app.log", f"daemon start failed: {exc!r}")
     try:
-        if re.match(r"https?://", source, re.I):
+        if is_url:
             from m4 import web
             idx = web.crawl(source, max_pages=3000, budget_s=min(240.0, INDEX_WAIT_S / 2))
             if idx.pages:
@@ -73,16 +80,13 @@ def do_index(source: str) -> int:
         service.log_line("app.log", f"index failed: {exc!r}")
         print(f"index error: {exc!r}", file=sys.stderr)
     try:
-        proc = None
-        if not service.ping():
-            proc = service.spawn_daemon()
         state = service.wait_ready(max(5.0, INDEX_WAIT_S - (time.time() - T0)), proc)
-        if state and not re.match(r"https?://", source, re.I) and os.path.isdir(source):
+        if state and not is_url and os.path.isdir(source):
             service.request({"op": "load", "corpus": os.path.abspath(source)}, timeout=120)
         print(f"model service: {state}")
         service.log_line("app.log", f"model service: {state}")
     except Exception as exc:
-        service.log_line("app.log", f"daemon start failed: {exc!r}")
+        service.log_line("app.log", f"model service check failed: {exc!r}")
         print(f"model service error: {exc!r}", file=sys.stderr)
     return 0
 
